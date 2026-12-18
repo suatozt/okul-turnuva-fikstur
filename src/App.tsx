@@ -21,11 +21,13 @@ import {
   Trophy,
   Undo2,
   Upload,
+  UserCog,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AddPlayerModal } from './components/AddPlayerModal';
+import { AdminAccountModal } from './components/AdminAccountModal';
 import { AdminAuthModal } from './components/AdminAuthModal';
 import { BracketTreeView } from './components/BracketTreeView';
 import { GrandFinaleView } from './components/GrandFinaleView';
@@ -101,6 +103,7 @@ export function App() {
   const [showNewTournamentModal, setShowNewTournamentModal] = useState(false);
   const [showAddPlayerModal, setShowAddPlayerModal] = useState(false);
   const [showManagePlayersModal, setShowManagePlayersModal] = useState(false);
+  const [showAdminAccountModal, setShowAdminAccountModal] = useState(false);
   const [adminEmail, setAdminEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -1043,6 +1046,16 @@ export function App() {
 
                 <button
                   type="button"
+                  onClick={() => setShowAdminAccountModal(true)}
+                  title="Yönetici İşlemleri (Kullanıcı Adı / Şifre Değiştir)"
+                  aria-label="Yönetici İşlemleri"
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 hover:text-emerald-700 cursor-pointer"
+                >
+                  <UserCog className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => void handleLogout()}
                   title={`Yönetici oturumunu kapat (${adminEmail})`}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 cursor-pointer"
@@ -1366,6 +1379,14 @@ export function App() {
           onEditPlayer={handleEditPlayer}
           onDeletePlayer={handleDeletePlayer}
           onClose={() => setShowManagePlayersModal(false)}
+        />
+      )}
+
+      {showAdminAccountModal && isAdmin && adminEmail && (
+        <AdminAccountModal
+          currentEmail={adminEmail}
+          onClose={() => setShowAdminAccountModal(false)}
+          onUpdated={(nextEmail) => setAdminEmail(nextEmail)}
         />
       )}
     </div>

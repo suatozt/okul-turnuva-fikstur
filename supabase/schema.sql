@@ -10,6 +10,10 @@ create table if not exists public.tournaments (
 -- Enable Row Level Security
 alter table public.tournaments enable row level security;
 
+-- Grant table privileges to anon and authenticated roles
+grant usage on schema public to anon, authenticated;
+grant select, insert, update on table public.tournaments to anon, authenticated;
+
 -- Allow public read/write access for the tournament app
 -- (If you later add authentication, restrict these policies to authenticated users.)
 drop policy if exists "Allow public read on tournaments" on public.tournaments;

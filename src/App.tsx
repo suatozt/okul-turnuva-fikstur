@@ -12,7 +12,6 @@ import {
   Loader2,
   Lock,
   LogOut,
-  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -22,8 +21,10 @@ import {
   Trophy,
   Undo2,
   Upload,
+  UserPlus,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AddPlayerModal } from './components/AddPlayerModal';
 import { AdminAuthModal } from './components/AdminAuthModal';
 import { BracketTreeView } from './components/BracketTreeView';
 import { GrandFinaleView } from './components/GrandFinaleView';
@@ -32,7 +33,7 @@ import { RoundListView } from './components/RoundListView';
 import { SettingsModal } from './components/SettingsModal';
 import { TournamentsDashboard } from './components/TournamentsDashboard';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import type { TournamentSettings, TournamentState } from './types/tournament';
+import type { Player, TournamentSettings, TournamentState } from './types/tournament';
 import {
   buildGrandFinale,
   createTournamentFromPlayers,
@@ -96,6 +97,7 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showNewTournamentModal, setShowNewTournamentModal] = useState(false);
+  const [showAddPlayerModal, setShowAddPlayerModal] = useState(false);
   const [adminEmail, setAdminEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -458,6 +460,58 @@ export function App() {
     setTournamentId(nextId);
   };
 
+  const handleAddSinglePlayer = (newPlayer: Player) => {
+    if (!tournament || !isAdmin) return;
+    const existingBracket = tournament.gradeBrackets[newPlayer.grade];
+
+    if (existingBracket) {
+      const hasProgress = existingBracket.rounds.some((r) =>
+        r.matches.some((m) => !m.isBye && m.winnerId !== null)
+      );
+      if (
+        hasProgress &&
+        !window.confirm(
+          `${existingBracket.label} için girilmiş maç sonuçları var. Yeni öğrenci eklenip kura güncellenirse bu sınıfın sonuçları sıfırlanır. Devam edilsin mi?`
+        )
+      ) {
+        return;
+      }
+    }
+
+    const updatedPlayers = [...tournament.players, newPlayer];
+    const updatedGradePlayers = [...(existingBracket?.players || []), newPlayer];
+    const updatedBracket = generateGradeBracket(
+      newPlayer.grade,
+      updatedGradePlayers,
+      tournament.settings.avoidSameClassRound1
+    );
+
+    const nextBrackets = {
+      ...tournament.gradeBrackets,
+      [newPlayer.grade]: updatedBracket,
+    };
+
+    const nextOrder = tournament.gradeOrder.includes(newPlayer.grade)
+      ? tournament.gradeOrder
+      : [...tournament.gradeOrder, newPlayer.grade].sort((a, b) => Number(a) - Number(b));
+
+    const nextFinale = buildGrandFinale(
+      nextBrackets,
+      nextOrder,
+      tournament.settings.finalePairing,
+      tournament.grandFinale
+    );
+
+    updateTournament({
+      ...tournament,
+      players: updatedPlayers,
+      gradeOrder: nextOrder,
+      gradeBrackets: nextBrackets,
+      grandFinale: nextFinale,
+    });
+    setActiveTab(newPlayer.grade);
+  };
+
   const handleRedrawGrade = (grade: string) => {
     if (!tournament || !isAdmin) return;
     const bracket = tournament.gradeBrackets[grade];
@@ -721,44 +775,15 @@ export function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {isAdmin && syncStatus !== 'idle' && (
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border ${
-                  syncStatus === 'saving'
-                    ? 'bg-amber-50 text-amber-700 border-amber-200'
-                    : syncStatus === 'saved'
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-rose-50 text-rose-700 border-rose-200'
-                }`}
-                title="Tüm değişiklikler doğrudan Supabase veritabanına kaydedilir"
-              >
-                {syncStatus === 'saving' ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Kaydediliyor...
-                  </>
-                ) : syncStatus === 'saved' ? (
-                  <>
-                    <Cloud className="w-3.5 h-3.5" />
-                    Online Kayıtlı
-                  </>
-                ) : (
-                  <>
-                    <CloudOff className="w-3.5 h-3.5" />
-                    Bağlantı Hatası
-                  </>
-                )}
-              </span>
-            )}
-
-            {syncStatus === 'error' && isAdmin && tournament && (
+            {isAdmin && screen === 'tournament' && hasPrevious && (
               <button
                 type="button"
-                onClick={handleRetrySave}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                onClick={() => void handleUndo()}
+                title="Son yapılan değişikliği veritabanında geri al"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
-                <RefreshCw className="w-3 h-3" />
-                Tekrar Kaydet
+                <Undo2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Geri Al</span>
               </button>
             )}
 
@@ -782,24 +807,12 @@ export function App() {
                   <>
                     <button
                       type="button"
-                      onClick={() => setShowNewTournamentModal(true)}
+                      onClick={() => setShowAddPlayerModal(true)}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Yeni Turnuva</span>
+                      <UserPlus className="w-3.5 h-3.5" />
+                      Öğrenci Ekle
                     </button>
-
-                    {hasPrevious && (
-                      <button
-                        type="button"
-                        onClick={() => void handleUndo()}
-                        title="Son yapılan değişikliği veritabanında geri al"
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <Undo2 className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Geri Al</span>
-                      </button>
-                    )}
 
                     <button
                       type="button"
@@ -850,6 +863,44 @@ export function App() {
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                   <LogOut className="w-3.5 h-3.5" />
                 </button>
+
+                {syncStatus === 'error' && tournament && (
+                  <button
+                    type="button"
+                    onClick={handleRetrySave}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Tekrar Kaydet
+                  </button>
+                )}
+
+                {syncStatus !== 'idle' && (
+                  <span
+                    className={`inline-flex items-center justify-center w-8 h-8 rounded-xl border ${
+                      syncStatus === 'saving'
+                        ? 'bg-amber-50 text-amber-600 border-amber-200'
+                        : syncStatus === 'saved'
+                          ? 'bg-emerald-50 text-emerald-600 border-emerald-200'
+                          : 'bg-rose-50 text-rose-600 border-rose-200'
+                    }`}
+                    title={
+                      syncStatus === 'saving'
+                        ? 'Çevrimiçi kaydediliyor...'
+                        : syncStatus === 'saved'
+                          ? 'Online veritabanına kayıtlı'
+                          : 'Bağlantı hatası'
+                    }
+                  >
+                    {syncStatus === 'saving' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : syncStatus === 'saved' ? (
+                      <Cloud className="w-4 h-4" />
+                    ) : (
+                      <CloudOff className="w-4 h-4" />
+                    )}
+                  </span>
+                )}
               </>
             ) : null}
           </div>
@@ -1109,6 +1160,14 @@ export function App() {
           defaultSchoolName={tournament?.settings.schoolName || DEFAULT_SETTINGS.schoolName}
           onCreate={handleCreateNewTournament}
           onClose={() => setShowNewTournamentModal(false)}
+        />
+      )}
+
+      {showAddPlayerModal && isAdmin && tournament && (
+        <AddPlayerModal
+          defaultGrade={activeTab}
+          onAdd={handleAddSinglePlayer}
+          onClose={() => setShowAddPlayerModal(false)}
         />
       )}
     </div>

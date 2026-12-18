@@ -45,10 +45,12 @@ export function SettingsModal({ settings, onSave, onClose }: SettingsModalProps)
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label htmlFor="settings-title" className="block text-xs font-bold text-slate-700 mb-1">
               Turnuva Adı
             </label>
             <input
+              id="settings-title"
+              name="title"
               type="text"
               required
               value={form.title}
@@ -63,10 +65,12 @@ export function SettingsModal({ settings, onSave, onClose }: SettingsModalProps)
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="settings-school" className="block text-xs font-bold text-slate-700 mb-1">
                 Okul / Kurum Adı
               </label>
               <input
+                id="settings-school"
+                name="schoolName"
                 type="text"
                 value={form.schoolName}
                 onChange={(e) => setForm({ ...form, schoolName: e.target.value })}
@@ -76,10 +80,12 @@ export function SettingsModal({ settings, onSave, onClose }: SettingsModalProps)
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="settings-date" className="block text-xs font-bold text-slate-700 mb-1">
                 Tarih / Dönem
               </label>
               <input
+                id="settings-date"
+                name="dateText"
                 type="text"
                 value={form.dateText}
                 onChange={(e) => setForm({ ...form, dateText: e.target.value })}
@@ -90,10 +96,12 @@ export function SettingsModal({ settings, onSave, onClose }: SettingsModalProps)
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label htmlFor="settings-finale-pairing" className="block text-xs font-bold text-slate-700 mb-1">
               Büyük Final Yarı Final Eşleşmesi
             </label>
             <select
+              id="settings-finale-pairing"
+              name="finalePairing"
               value={form.finalePairing}
               onChange={(e) =>
                 setForm({ ...form, finalePairing: e.target.value as FinalePairingMode })
@@ -108,8 +116,10 @@ export function SettingsModal({ settings, onSave, onClose }: SettingsModalProps)
           </div>
 
           <div className="space-y-2.5 pt-1">
-            <label className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
+            <label htmlFor="settings-avoid-same-class" className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
               <input
+                id="settings-avoid-same-class"
+                name="avoidSameClassRound1"
                 type="checkbox"
                 checked={form.avoidSameClassRound1}
                 onChange={(e) =>
@@ -127,8 +137,10 @@ export function SettingsModal({ settings, onSave, onClose }: SettingsModalProps)
               </div>
             </label>
 
-            <label className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
+            <label htmlFor="settings-include-third" className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
               <input
+                id="settings-include-third"
+                name="includeThirdPlace"
                 type="checkbox"
                 checked={form.includeThirdPlace}
                 onChange={(e) =>

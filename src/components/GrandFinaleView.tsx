@@ -1,7 +1,6 @@
 import { Crown, FileText, Image as ImageIcon, Medal, Trophy } from 'lucide-react';
 import { useState } from 'react';
 import type { GradeBracket, GrandFinale, TournamentSettings } from '../types/tournament';
-import { exportGrandFinalePdf, exportGrandFinalePng } from '../utils/exportUtils';
 import { MatchCard } from './MatchCard';
 
 interface GrandFinaleViewProps {
@@ -10,6 +9,7 @@ interface GrandFinaleViewProps {
   finale: GrandFinale;
   settings: TournamentSettings;
   onSelectWinner: (matchId: string, winnerId: string) => void;
+  readOnly?: boolean;
 }
 
 export function GrandFinaleView({
@@ -18,12 +18,14 @@ export function GrandFinaleView({
   finale,
   settings,
   onSelectWinner,
+  readOnly = false,
 }: GrandFinaleViewProps) {
   const [exporting, setExporting] = useState(false);
 
   const handleExportPng = async () => {
     setExporting(true);
     try {
+      const { exportGrandFinalePng } = await import('../utils/exportUtils');
       await exportGrandFinalePng(settings, finale);
     } finally {
       setExporting(false);
@@ -33,6 +35,7 @@ export function GrandFinaleView({
   const handleExportPdf = async () => {
     setExporting(true);
     try {
+      const { exportGrandFinalePdf } = await import('../utils/exportUtils');
       await exportGrandFinalePdf(settings, finale);
     } finally {
       setExporting(false);
@@ -150,7 +153,7 @@ export function GrandFinaleView({
                 <div className="text-[11px] font-semibold text-slate-400">
                   {idx + 1}. Yarı Final
                 </div>
-                <MatchCard match={sf} onSelectWinner={onSelectWinner} />
+                <MatchCard match={sf} onSelectWinner={onSelectWinner} readOnly={readOnly} />
               </div>
             ))}
           </div>
@@ -163,7 +166,7 @@ export function GrandFinaleView({
                 Büyük Final (Şampiyonluk Maçı)
               </div>
               <div className="ring-2 ring-amber-300 rounded-xl">
-                <MatchCard match={finale.final} onSelectWinner={onSelectWinner} />
+                <MatchCard match={finale.final} onSelectWinner={onSelectWinner} readOnly={readOnly} />
               </div>
             </div>
 
@@ -173,7 +176,7 @@ export function GrandFinaleView({
                   <Medal className="w-4 h-4 text-orange-500" />
                   3.lük / 4.lük Maçı
                 </div>
-                <MatchCard match={finale.thirdPlace} onSelectWinner={onSelectWinner} />
+                <MatchCard match={finale.thirdPlace} onSelectWinner={onSelectWinner} readOnly={readOnly} />
               </div>
             )}
           </div>

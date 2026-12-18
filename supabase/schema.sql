@@ -1,21 +1,30 @@
--- Supabase SQL Schema for Okul İçi Satranç Turnuvası
--- Run this script in your Supabase Project -> SQL Editor
+-- Supabase SQL Schema for Okul İçi Turnuva Sistemi
+-- Supports:
+-- 1. Read-only public viewer access (anon = SELECT only)
+-- 2. Authenticated admin write access (authenticated = SELECT, INSERT, UPDATE, DELETE)
+-- 3. Multi-tournament storage & 1-step online undo (previous_data)
+-- 4. Realtime live sync
 
 create table if not exists public.tournaments (
-  id text primary key default 'default',
+  id text primary key,
   data jsonb not null,
+  previous_data jsonb,
   updated_at timestamptz not null default now()
 );
+
+alter table public.tournaments
+  add column if not exists previous_data jsonb;
 
 -- Enable Row Level Security
 alter table public.tournaments enable row level security;
 
--- Grant table privileges to anon and authenticated roles
+-- Revoke write privileges from anon so viewers cannot modify data
+revoke insert, update, delete on table public.tournaments from anon;
 grant usage on schema public to anon, authenticated;
-grant select, insert, update on table public.tournaments to anon, authenticated;
+grant select on table public.tournaments to anon;
+grant select, insert, update, delete on table public.tournaments to authenticated;
 
--- Allow public read/write access for the tournament app
--- (If you later add authentication, restrict these policies to authenticated users.)
+-- Public read access for viewers (students/teachers without login)
 drop policy if exists "Allow public read on tournaments" on public.tournaments;
 create policy "Allow public read on tournaments"
   on public.tournaments
@@ -23,20 +32,30 @@ create policy "Allow public read on tournaments"
   to anon, authenticated
   using (true);
 
+-- Only authenticated admins can insert/update/delete
 drop policy if exists "Allow public insert on tournaments" on public.tournaments;
-create policy "Allow public insert on tournaments"
+drop policy if exists "Allow authenticated insert on tournaments" on public.tournaments;
+create policy "Allow authenticated insert on tournaments"
   on public.tournaments
   for insert
-  to anon, authenticated
+  to authenticated
   with check (true);
 
 drop policy if exists "Allow public update on tournaments" on public.tournaments;
-create policy "Allow public update on tournaments"
+drop policy if exists "Allow authenticated update on tournaments" on public.tournaments;
+create policy "Allow authenticated update on tournaments"
   on public.tournaments
   for update
-  to anon, authenticated
+  to authenticated
   using (true)
   with check (true);
+
+drop policy if exists "Allow authenticated delete on tournaments" on public.tournaments;
+create policy "Allow authenticated delete on tournaments"
+  on public.tournaments
+  for delete
+  to authenticated
+  using (true);
 
 -- Enable Realtime so changes sync live across all open browsers/devices
 do $$

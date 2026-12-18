@@ -9,19 +9,27 @@ import {
   Image as ImageIcon,
   LayoutGrid,
   Loader2,
+  Lock,
+  LogOut,
+  Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Settings,
+  ShieldCheck,
   Shuffle,
   Trophy,
+  Undo2,
   Upload,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AdminAuthModal } from './components/AdminAuthModal';
 import { BracketTreeView } from './components/BracketTreeView';
 import { GrandFinaleView } from './components/GrandFinaleView';
+import { NewTournamentModal } from './components/NewTournamentModal';
 import { RoundListView } from './components/RoundListView';
 import { SettingsModal } from './components/SettingsModal';
-import { isSupabaseConfigured } from './lib/supabase';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 import type { TournamentSettings, TournamentState } from './types/tournament';
 import {
   buildGrandFinale,
@@ -30,12 +38,16 @@ import {
   updateGradeMatchWinner,
   updateGrandFinaleWinner,
 } from './utils/bracketEngine';
-import { loadDefaultExcel, parseExcelFile } from './utils/excelParser';
-import { exportElementAsPdf, exportElementAsPng } from './utils/exportUtils';
 import {
+  DEFAULT_TOURNAMENT_ID,
+  listTournamentsFromDb,
   loadTournamentFromDb,
+  restorePreviousTournamentFromDb,
   saveTournamentToDb,
+  slugifyTournamentId,
   subscribeTournamentUpdates,
+  TournamentConflictError,
+  type TournamentSummary,
 } from './utils/tournamentStorage';
 
 const DEFAULT_SETTINGS: TournamentSettings = {
@@ -49,12 +61,33 @@ const DEFAULT_SETTINGS: TournamentSettings = {
   themeColor: 'emerald',
 };
 
+function getInitialTournamentId(): string {
+  const param = new URLSearchParams(window.location.search).get('turnuva')?.trim();
+  return param || DEFAULT_TOURNAMENT_ID;
+}
+
+function updateUrlTournamentParam(tournamentId: string) {
+  const url = new URL(window.location.href);
+  if (tournamentId === DEFAULT_TOURNAMENT_ID) {
+    url.searchParams.delete('turnuva');
+  } else {
+    url.searchParams.set('turnuva', tournamentId);
+  }
+  window.history.replaceState(null, '', url.toString());
+}
+
 export function App() {
+  const [tournamentId, setTournamentId] = useState<string>(getInitialTournamentId);
+  const [tournamentsList, setTournamentsList] = useState<TournamentSummary[]>([]);
   const [tournament, setTournament] = useState<TournamentState | null>(null);
+  const [hasPrevious, setHasPrevious] = useState(false);
   const [activeTab, setActiveTab] = useState<string>('5');
   const [viewMode, setViewMode] = useState<'rounds' | 'tree'>('rounds');
   const [searchQuery, setSearchQuery] = useState('');
   const [showSettings, setShowSettings] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showNewTournamentModal, setShowNewTournamentModal] = useState(false);
+  const [adminEmail, setAdminEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -63,11 +96,42 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
   const treeExportRef = useRef<HTMLDivElement | null>(null);
-  const skipNextSaveRef = useRef(false);
   const lastSyncedUpdatedAtRef = useRef<string | null>(null);
+  const previousStateForSaveRef = useRef<TournamentState | null>(null);
   const saveVersionRef = useRef(0);
 
-  // Initial load directly from online Supabase database (no localStorage)
+  const isAdmin = Boolean(adminEmail);
+
+  const refreshTournamentList = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+    try {
+      const list = await listTournamentsFromDb();
+      setTournamentsList(list);
+    } catch {
+      // Non-fatal: keep existing list
+    }
+  }, []);
+
+  // Track Supabase Auth session (Admin vs Read-Only Viewer)
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+
+    void supabase.auth.getSession().then(({ data }) => {
+      setAdminEmail(data.session?.user?.email ?? null);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setAdminEmail(session?.user?.email ?? null);
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  // Load active tournament from Supabase & subscribe to Realtime updates
   useEffect(() => {
     let active = true;
 
@@ -81,20 +145,43 @@ export function App() {
         return;
       }
 
+      setLoading(true);
+      setErrorMsg(null);
+
       try {
-        const { state: remoteState, updatedAt } = await loadTournamentFromDb();
+        const [{ state: remoteState, hasPrevious: remotePrev, updatedAt }, list] =
+          await Promise.all([
+            loadTournamentFromDb(tournamentId),
+            listTournamentsFromDb().catch(() => [] as TournamentSummary[]),
+          ]);
         if (!active) return;
+
+        setTournamentsList(list);
 
         if (remoteState) {
           lastSyncedUpdatedAtRef.current = updatedAt;
-          skipNextSaveRef.current = true;
+          previousStateForSaveRef.current = remoteState;
           setTournament(remoteState);
+          setHasPrevious(remotePrev);
           setActiveTab(remoteState.gradeOrder[0] || 'finale');
           setSyncStatus('saved');
           setLoading(false);
           return;
         }
 
+        // No record yet for this tournamentId
+        if (!adminEmail) {
+          setTournament(null);
+          setHasPrevious(false);
+          setSyncStatus('idle');
+          setErrorMsg(
+            'Bu turnuva henüz başlatılmamış. Yönetici girişi yaparak ilk katılımcı listesini yükleyebilirsiniz.'
+          );
+          setLoading(false);
+          return;
+        }
+
+        const { loadDefaultExcel } = await import('./utils/excelParser');
         const players = await loadDefaultExcel();
         if (!active) return;
 
@@ -103,14 +190,16 @@ export function App() {
           DEFAULT_SETTINGS,
           'Satranç Turnuvası Katılımcı Listesi.xlsx'
         );
-        const savedAt = await saveTournamentToDb(initialState);
+        const savedAt = await saveTournamentToDb(initialState, tournamentId);
         if (!active) return;
 
         lastSyncedUpdatedAtRef.current = savedAt;
-        skipNextSaveRef.current = true;
+        previousStateForSaveRef.current = initialState;
         setTournament(initialState);
+        setHasPrevious(false);
         setActiveTab(initialState.gradeOrder[0] || 'finale');
         setSyncStatus('saved');
+        void refreshTournamentList();
       } catch (err) {
         if (!active) return;
         setSyncStatus('error');
@@ -126,77 +215,136 @@ export function App() {
 
     void init();
 
-    const unsubscribe = subscribeTournamentUpdates((remoteState, updatedAt) => {
-      if (updatedAt && updatedAt === lastSyncedUpdatedAtRef.current) {
-        return;
+    const unsubscribe = subscribeTournamentUpdates(
+      tournamentId,
+      (remoteState, updatedAt, remoteHasPrev) => {
+        if (updatedAt && updatedAt === lastSyncedUpdatedAtRef.current) {
+          return;
+        }
+        lastSyncedUpdatedAtRef.current = updatedAt;
+        previousStateForSaveRef.current = remoteState;
+        setTournament(remoteState);
+        setHasPrevious(remoteHasPrev);
+        setSyncStatus('saved');
+        setErrorMsg(null);
+        void refreshTournamentList();
       }
-      lastSyncedUpdatedAtRef.current = updatedAt;
-      skipNextSaveRef.current = true;
-      setTournament(remoteState);
-      setSyncStatus('saved');
-      setErrorMsg(null);
-    });
+    );
 
     return () => {
       active = false;
       unsubscribe();
     };
-  }, []);
+  }, [tournamentId, adminEmail, refreshTournamentList]);
 
-  // Persist every change directly to Supabase online database
-  useEffect(() => {
-    if (!tournament) return;
+  const persistStateToDb = useCallback(
+    async (nextState: TournamentState) => {
+      const version = ++saveVersionRef.current;
+      setSyncStatus('saving');
 
-    if (skipNextSaveRef.current) {
-      skipNextSaveRef.current = false;
-      return;
-    }
-
-    const version = ++saveVersionRef.current;
-    setSyncStatus('saving');
-
-    const persist = async () => {
       try {
-        const savedAt = await saveTournamentToDb(tournament);
+        const savedAt = await saveTournamentToDb(nextState, tournamentId, {
+          expectedUpdatedAt: lastSyncedUpdatedAtRef.current,
+          previousState: previousStateForSaveRef.current,
+        });
+
         if (saveVersionRef.current === version) {
+          if (previousStateForSaveRef.current) {
+            setHasPrevious(true);
+          }
+          previousStateForSaveRef.current = nextState;
           lastSyncedUpdatedAtRef.current = savedAt;
           setSyncStatus('saved');
           setErrorMsg(null);
+          void refreshTournamentList();
         }
       } catch (err) {
-        if (saveVersionRef.current === version) {
-          setSyncStatus('error');
-          setErrorMsg(
-            err instanceof Error
-              ? err.message
-              : 'Değişiklikler online veritabanına kaydedilemedi.'
-          );
-        }
-      }
-    };
+        if (saveVersionRef.current !== version) return;
 
-    void persist();
-  }, [tournament]);
+        if (err instanceof TournamentConflictError) {
+          setErrorMsg(err.message);
+          try {
+            const { state: freshState, hasPrevious: freshPrev, updatedAt } =
+              await loadTournamentFromDb(tournamentId);
+            if (freshState) {
+              lastSyncedUpdatedAtRef.current = updatedAt;
+              previousStateForSaveRef.current = freshState;
+              setTournament(freshState);
+              setHasPrevious(freshPrev);
+              setSyncStatus('saved');
+              return;
+            }
+          } catch {
+            // Fall through to error status
+          }
+        }
+
+        setSyncStatus('error');
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : 'Değişiklikler online veritabanına kaydedilemedi.'
+        );
+      }
+    },
+    [tournamentId, refreshTournamentList]
+  );
+
+  const updateTournament = (next: TournamentState) => {
+    if (!isAdmin) {
+      setShowAuthModal(true);
+      return;
+    }
+    previousStateForSaveRef.current = tournament;
+    setTournament(next);
+    void persistStateToDb(next);
+  };
+
+  const handleRetrySave = () => {
+    if (!tournament || !isAdmin) return;
+    void persistStateToDb(tournament);
+  };
+
+  const handleUndo = async () => {
+    if (!isAdmin || !hasPrevious) return;
+    setSyncStatus('saving');
+    setErrorMsg(null);
+    try {
+      const { state: restored, updatedAt } = await restorePreviousTournamentFromDb(
+        tournamentId,
+        lastSyncedUpdatedAtRef.current
+      );
+      lastSyncedUpdatedAtRef.current = updatedAt;
+      previousStateForSaveRef.current = restored;
+      setTournament(restored);
+      setActiveTab(restored.gradeOrder[0] || 'finale');
+      setSyncStatus('saved');
+    } catch (err) {
+      setSyncStatus('error');
+      setErrorMsg(err instanceof Error ? err.message : 'Geri alma başarısız oldu.');
+    }
+  };
 
   const handleExcelUpload = async (file: File) => {
+    if (!isAdmin) return;
     setLoading(true);
     setErrorMsg(null);
     try {
+      const { parseExcelFile } = await import('./utils/excelParser');
       const players = await parseExcelFile(file);
       const currentSettings = tournament?.settings || DEFAULT_SETTINGS;
       const next = createTournamentFromPlayers(players, currentSettings, file.name);
-      setTournament(next);
+      updateTournament(next);
       setActiveTab(next.gradeOrder[0] || 'finale');
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Excel dosyası okunamadı.'
-      );
+      setErrorMsg(err instanceof Error ? err.message : 'Excel dosyası okunamadı.');
     } finally {
       setLoading(false);
     }
   };
 
   const handleResetDefault = async () => {
+    if (!isAdmin) return;
     if (
       !window.confirm(
         'Varsayılan okul Excel listesi yeniden yüklenip tüm kuralar sıfırlansın mı?'
@@ -207,13 +355,14 @@ export function App() {
     setLoading(true);
     setErrorMsg(null);
     try {
+      const { loadDefaultExcel } = await import('./utils/excelParser');
       const players = await loadDefaultExcel();
       const next = createTournamentFromPlayers(
         players,
         tournament?.settings || DEFAULT_SETTINGS,
         'Satranç Turnuvası Katılımcı Listesi.xlsx'
       );
-      setTournament(next);
+      updateTournament(next);
       setActiveTab(next.gradeOrder[0] || 'finale');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Liste yüklenemedi.');
@@ -222,8 +371,50 @@ export function App() {
     }
   };
 
+  const handleCreateNewTournament = async ({
+    title,
+    schoolName,
+    file,
+  }: {
+    title: string;
+    schoolName: string;
+    file: File | null;
+  }) => {
+    if (!isAdmin) return;
+    const { loadDefaultExcel, parseExcelFile } = await import('./utils/excelParser');
+    const players = file ? await parseExcelFile(file) : await loadDefaultExcel();
+    const newId = slugifyTournamentId(title);
+    const nextSettings: TournamentSettings = {
+      ...(tournament?.settings || DEFAULT_SETTINGS),
+      title,
+      schoolName,
+    };
+    const nextState = createTournamentFromPlayers(
+      players,
+      nextSettings,
+      file ? file.name : 'Satranç Turnuvası Katılımcı Listesi.xlsx'
+    );
+
+    const savedAt = await saveTournamentToDb(nextState, newId);
+    lastSyncedUpdatedAtRef.current = savedAt;
+    previousStateForSaveRef.current = nextState;
+    setTournamentId(newId);
+    updateUrlTournamentParam(newId);
+    setTournament(nextState);
+    setHasPrevious(false);
+    setActiveTab(nextState.gradeOrder[0] || 'finale');
+    setSyncStatus('saved');
+    await refreshTournamentList();
+  };
+
+  const handleSwitchTournament = (nextId: string) => {
+    if (nextId === tournamentId) return;
+    updateUrlTournamentParam(nextId);
+    setTournamentId(nextId);
+  };
+
   const handleRedrawGrade = (grade: string) => {
-    if (!tournament) return;
+    if (!tournament || !isAdmin) return;
     const bracket = tournament.gradeBrackets[grade];
     if (!bracket) return;
 
@@ -255,7 +446,7 @@ export function App() {
       tournament.grandFinale
     );
 
-    setTournament({
+    updateTournament({
       ...tournament,
       gradeBrackets: nextBrackets,
       grandFinale: nextFinale,
@@ -263,7 +454,7 @@ export function App() {
   };
 
   const handleSelectGradeWinner = (grade: string, matchId: string, winnerId: string) => {
-    if (!tournament) return;
+    if (!tournament || !isAdmin) return;
     const current = tournament.gradeBrackets[grade];
     if (!current) return;
 
@@ -279,7 +470,7 @@ export function App() {
       tournament.grandFinale
     );
 
-    setTournament({
+    updateTournament({
       ...tournament,
       gradeBrackets: nextBrackets,
       grandFinale: nextFinale,
@@ -287,15 +478,15 @@ export function App() {
   };
 
   const handleSelectFinaleWinner = (matchId: string, winnerId: string) => {
-    if (!tournament) return;
-    setTournament({
+    if (!tournament || !isAdmin) return;
+    updateTournament({
       ...tournament,
       grandFinale: updateGrandFinaleWinner(tournament.grandFinale, matchId, winnerId),
     });
   };
 
   const handleSaveSettings = (nextSettings: TournamentSettings) => {
-    if (!tournament) return;
+    if (!tournament || !isAdmin) return;
     const nextFinale = buildGrandFinale(
       tournament.gradeBrackets,
       tournament.gradeOrder,
@@ -304,7 +495,7 @@ export function App() {
         ? tournament.grandFinale
         : undefined
     );
-    setTournament({
+    updateTournament({
       ...tournament,
       settings: nextSettings,
       grandFinale: nextFinale,
@@ -325,13 +516,14 @@ export function App() {
   };
 
   const handleImportJsonBackup = async (file: File) => {
+    if (!isAdmin) return;
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as TournamentState;
       if (!parsed.gradeBrackets || !parsed.gradeOrder) {
         throw new Error('Geçersiz yedek dosyası.');
       }
-      setTournament(parsed);
+      updateTournament(parsed);
       setActiveTab(parsed.gradeOrder[0] || 'finale');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Yedek dosyası okunamadı.');
@@ -344,6 +536,7 @@ export function App() {
     if (!bracket) return;
     setExportingTree(true);
     try {
+      const { exportElementAsPng } = await import('./utils/exportUtils');
       await exportElementAsPng(
         treeExportRef.current,
         `${tournament.settings.title}-${bracket.label}-sema`
@@ -359,6 +552,7 @@ export function App() {
     if (!bracket) return;
     setExportingTree(true);
     try {
+      const { exportElementAsPdf } = await import('./utils/exportUtils');
       await exportElementAsPdf(
         treeExportRef.current,
         `${tournament.settings.title}-${bracket.label}-sema`,
@@ -370,13 +564,19 @@ export function App() {
     }
   };
 
+  const handleLogout = async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setAdminEmail(null);
+  };
+
   if (loading && !tournament) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
         <div className="text-center space-y-3">
           <div className="w-10 h-10 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto" />
           <p className="text-sm font-semibold text-slate-600">
-            Turnuva verileri hazırlanıyor...
+            Turnuva verileri online veritabanından yükleniyor...
           </p>
         </div>
       </div>
@@ -390,24 +590,28 @@ export function App() {
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* Hidden file inputs */}
       <input
+        id="excel-upload-input"
+        name="excelUpload"
         ref={fileInputRef}
         type="file"
         accept=".xlsx,.xls,.csv"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) handleExcelUpload(f);
+          if (f) void handleExcelUpload(f);
           e.target.value = '';
         }}
       />
       <input
+        id="json-import-input"
+        name="jsonImport"
         ref={jsonInputRef}
         type="file"
         accept=".json"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) handleImportJsonBackup(f);
+          if (f) void handleImportJsonBackup(f);
           e.target.value = '';
         }}
       />
@@ -420,10 +624,27 @@ export function App() {
               <Trophy className="w-6 h-6" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
                   {tournament?.settings.title || 'Okul Turnuva Sistemi'}
                 </h1>
+
+                {tournamentsList.length > 1 && (
+                  <select
+                    id="tournament-switcher"
+                    name="tournamentId"
+                    aria-label="Turnuva Seçin"
+                    value={tournamentId}
+                    onChange={(e) => handleSwitchTournament(e.target.value)}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+                  >
+                    {tournamentsList.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.title}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
                 {tournament?.settings.schoolName && (
@@ -471,43 +692,110 @@ export function App() {
               </span>
             )}
 
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shadow-xs"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              Excel Yükle
-            </button>
+            {syncStatus === 'error' && isAdmin && tournament && (
+              <button
+                type="button"
+                onClick={handleRetrySave}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Tekrar Kaydet
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setShowSettings(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <Settings className="w-3.5 h-3.5" />
-              Ayarlar
-            </button>
+            {isAdmin ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowNewTournamentModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Yeni Turnuva</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={handleExportJsonBackup}
-              title="Turnuva ilerlemesini JSON olarak indir"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Yedek Al</span>
-            </button>
+                {hasPrevious && (
+                  <button
+                    type="button"
+                    onClick={() => void handleUndo()}
+                    title="Son yapılan değişikliği veritabanında geri al"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Geri Al</span>
+                  </button>
+                )}
 
-            <button
-              type="button"
-              onClick={() => jsonInputRef.current?.click()}
-              title="Kayıtlı JSON yedeğini geri yükle"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Yedek Yükle</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shadow-xs"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Excel Yükle
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowSettings(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  Ayarlar
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportJsonBackup}
+                  title="Turnuva ilerlemesini JSON olarak indir"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Yedek Al</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => jsonInputRef.current?.click()}
+                  title="Kayıtlı JSON yedeğini geri yükle"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Yedek Yükle</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  title={`Yönetici oturumunu kapat (${adminEmail})`}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportJsonBackup}
+                  title="Turnuva ilerlemesini JSON olarak indir"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Yedek Al</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowAuthModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shadow-xs"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  Yönetici Girişi
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -564,15 +852,23 @@ export function App() {
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
         {errorMsg && (
-          <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-xl text-sm font-medium flex items-center justify-between">
+          <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-xl text-sm font-medium flex items-center justify-between gap-3">
             <span>{errorMsg}</span>
             <button
               type="button"
               onClick={() => setErrorMsg(null)}
-              className="text-xs font-bold underline cursor-pointer"
+              className="text-xs font-bold underline cursor-pointer shrink-0"
             >
               Kapat
             </button>
+          </div>
+        )}
+
+        {!isAdmin && tournament && (
+          <div className="no-print bg-slate-100 border border-slate-200 text-slate-700 px-4 py-2.5 rounded-xl text-xs font-medium flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong>İzleyici Modu (Salt Okunur):</strong> Canlı fikstürü takip edebilirsiniz. Maç sonucu girmek için yönetici girişi yapın.
+            </span>
           </div>
         )}
 
@@ -583,6 +879,7 @@ export function App() {
             finale={tournament.grandFinale}
             settings={tournament.settings}
             onSelectWinner={handleSelectFinaleWinner}
+            readOnly={!isAdmin}
           />
         )}
 
@@ -594,7 +891,10 @@ export function App() {
               <div className="relative w-full sm:w-72">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
+                  id="player-search-input"
+                  name="playerSearch"
                   type="text"
+                  aria-label="Öğrenci adı, şube veya okul numarası ara"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Öğrenci adı, şube veya no ara..."
@@ -636,7 +936,7 @@ export function App() {
                     <button
                       type="button"
                       disabled={exportingTree}
-                      onClick={handleExportTreePng}
+                      onClick={() => void handleExportTreePng()}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
                     >
                       <ImageIcon className="w-3.5 h-3.5 text-indigo-600" />
@@ -645,7 +945,7 @@ export function App() {
                     <button
                       type="button"
                       disabled={exportingTree}
-                      onClick={handleExportTreePdf}
+                      onClick={() => void handleExportTreePdf()}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
                     >
                       <FileText className="w-3.5 h-3.5" />
@@ -654,14 +954,16 @@ export function App() {
                   </>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => handleRedrawGrade(activeBracket.grade)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 cursor-pointer"
-                >
-                  <Shuffle className="w-3.5 h-3.5" />
-                  Yeniden Kura Çek
-                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => handleRedrawGrade(activeBracket.grade)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 cursor-pointer"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    Yeniden Kura Çek
+                  </button>
+                )}
               </div>
             </div>
 
@@ -673,6 +975,7 @@ export function App() {
                   handleSelectGradeWinner(activeBracket.grade, mId, wId)
                 }
                 searchQuery={searchQuery}
+                readOnly={!isAdmin}
               />
             ) : (
               <BracketTreeView
@@ -683,6 +986,7 @@ export function App() {
                 }
                 searchQuery={searchQuery}
                 exportRef={treeExportRef}
+                readOnly={!isAdmin}
               />
             )}
           </>
@@ -693,24 +997,43 @@ export function App() {
       <footer className="no-print border-t border-slate-200 bg-white py-4 px-4 sm:px-6 text-xs text-slate-500">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <span>
-            İlerleme tarayıcınızda otomatik kaydedilir. Kazananı seçmek için oyuncunun üzerine tıklayın.
+            {isAdmin
+              ? 'Değişiklikler doğrudan online veritabanına kaydedilir. Kazananı seçmek için oyuncunun üzerine tıklayın.'
+              : 'Canlı online turnuva fikstürü — değişiklik yapmak için Yönetici Girişi yapın.'}
           </span>
-          <button
-            type="button"
-            onClick={handleResetDefault}
-            className="inline-flex items-center gap-1.5 text-slate-600 hover:text-rose-600 font-semibold cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Varsayılan Listeye Sıfırla
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => void handleResetDefault()}
+              className="inline-flex items-center gap-1.5 text-slate-600 hover:text-rose-600 font-semibold cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Varsayılan Listeye Sıfırla
+            </button>
+          )}
         </div>
       </footer>
 
-      {showSettings && tournament && (
+      {showSettings && tournament && isAdmin && (
         <SettingsModal
           settings={tournament.settings}
           onSave={handleSaveSettings}
           onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {showAuthModal && (
+        <AdminAuthModal
+          onClose={() => setShowAuthModal(false)}
+          onSuccess={() => setErrorMsg(null)}
+        />
+      )}
+
+      {showNewTournamentModal && isAdmin && (
+        <NewTournamentModal
+          defaultSchoolName={tournament?.settings.schoolName || DEFAULT_SETTINGS.schoolName}
+          onCreate={handleCreateNewTournament}
+          onClose={() => setShowNewTournamentModal(false)}
         />
       )}
     </div>

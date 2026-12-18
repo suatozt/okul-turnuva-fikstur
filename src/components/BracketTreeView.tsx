@@ -8,6 +8,7 @@ interface BracketTreeViewProps {
   onSelectWinner: (matchId: string, winnerId: string) => void;
   searchQuery?: string;
   exportRef?: React.RefObject<HTMLDivElement | null>;
+  readOnly?: boolean;
 }
 
 export function BracketTreeView({
@@ -16,6 +17,7 @@ export function BracketTreeView({
   onSelectWinner,
   searchQuery,
   exportRef,
+  readOnly = false,
 }: BracketTreeViewProps) {
   if (bracket.rounds.length === 0) {
     return (
@@ -68,6 +70,7 @@ export function BracketTreeView({
                       onSelectWinner={onSelectWinner}
                       searchQuery={searchQuery}
                       compact={round.matches.length > 16}
+                      readOnly={readOnly}
                     />
                   </div>
                 ))}

@@ -1,7 +1,6 @@
 import { Eye, EyeOff, FileText, Image as ImageIcon } from 'lucide-react';
 import { useState } from 'react';
 import type { GradeBracket, TournamentSettings } from '../types/tournament';
-import { exportGradeRoundPdf, exportGradeRoundPng } from '../utils/exportUtils';
 import { MatchCard } from './MatchCard';
 
 interface RoundListViewProps {
@@ -9,6 +8,7 @@ interface RoundListViewProps {
   settings: TournamentSettings;
   onSelectWinner: (matchId: string, winnerId: string) => void;
   searchQuery?: string;
+  readOnly?: boolean;
 }
 
 export function RoundListView({
@@ -16,6 +16,7 @@ export function RoundListView({
   settings,
   onSelectWinner,
   searchQuery,
+  readOnly = false,
 }: RoundListViewProps) {
   const [selectedRoundIdx, setSelectedRoundIdx] = useState(0);
   const [hideByes, setHideByes] = useState(false);
@@ -39,6 +40,7 @@ export function RoundListView({
   const handleExportPdf = async () => {
     setExporting(true);
     try {
+      const { exportGradeRoundPdf } = await import('../utils/exportUtils');
       await exportGradeRoundPdf(settings, bracket, safeRoundIdx);
     } finally {
       setExporting(false);
@@ -48,6 +50,7 @@ export function RoundListView({
   const handleExportPng = async () => {
     setExporting(true);
     try {
+      const { exportGradeRoundPng } = await import('../utils/exportUtils');
       await exportGradeRoundPng(settings, bracket, safeRoundIdx);
     } finally {
       setExporting(false);
@@ -157,6 +160,7 @@ export function RoundListView({
                 match={match}
                 onSelectWinner={onSelectWinner}
                 searchQuery={searchQuery}
+                readOnly={readOnly}
               />
             ))}
           </div>

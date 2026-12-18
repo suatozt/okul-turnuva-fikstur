@@ -7,6 +7,7 @@ interface MatchCardProps {
   searchQuery?: string;
   compact?: boolean;
   accentColor?: string;
+  readOnly?: boolean;
 }
 
 function isPlayerHighlighted(player: Player | null, query?: string): boolean {
@@ -24,8 +25,9 @@ export function MatchCard({
   onSelectWinner,
   searchQuery,
   compact = false,
+  readOnly = false,
 }: MatchCardProps) {
-  const canPlay = !match.isBye && Boolean(match.player1 && match.player2);
+  const canPlay = !readOnly && !match.isBye && Boolean(match.player1 && match.player2);
 
   const renderSlot = (
     player: Player | null,

@@ -73,8 +73,8 @@ export function RoundListView({
                 onClick={() => setSelectedRoundIdx(idx)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                   active
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-sm shadow-emerald-500/20'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
                 }`}
               >
                 <span>{r.name}</span>
@@ -130,24 +130,25 @@ export function RoundListView({
         </div>
       </div>
 
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-4 mb-4 border-b border-slate-100">
+      <div className="bg-white/95 rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
+        <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 px-5 py-4 text-white flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-600">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-100">
               {settings.schoolName || 'Okul Turnuva Sistemi'} • {settings.title}
             </div>
-            <h3 className="text-lg font-extrabold text-slate-900">
+            <h3 className="text-lg sm:text-xl font-extrabold text-white mt-0.5">
               {bracket.label} — {round.name}
             </h3>
             {round.subtitle && (
-              <p className="text-xs text-slate-500 mt-0.5">{round.subtitle}</p>
+              <p className="text-xs text-emerald-50/90 mt-0.5">{round.subtitle}</p>
             )}
           </div>
-          <div className="text-xs font-semibold text-slate-500">
-            {displayedMatches.length} Eşleşme Gösteriliyor
+          <div className="px-3 py-1.5 rounded-xl bg-white/20 backdrop-blur-xs text-xs font-bold text-white border border-white/20">
+            {displayedMatches.length} Eşleşme
           </div>
         </div>
 
+        <div className="p-4 sm:p-5">
         {displayedMatches.length === 0 ? (
           <div className="py-10 text-center text-sm text-slate-500">
             Gösterilecek aktif maç bulunmuyor.
@@ -165,6 +166,7 @@ export function RoundListView({
             ))}
           </div>
         )}
+        </div>
       </div>
     </div>
   );

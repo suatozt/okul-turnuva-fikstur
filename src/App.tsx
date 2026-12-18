@@ -635,7 +635,7 @@ export function App() {
     tournament && activeTab !== 'finale' ? tournament.gradeBrackets[activeTab] : null;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex flex-col bg-gradient-to-br from-emerald-50/60 via-slate-50 to-cyan-50/60 text-slate-900">
       {/* Hidden file inputs */}
       <input
         id="excel-upload-input"
@@ -665,10 +665,11 @@ export function App() {
       />
 
       {/* Top Header */}
-      <header className="no-print bg-white border-b border-slate-200 sticky top-0 z-30">
+      <header className="no-print bg-white/90 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-30 shadow-xs">
+        <div className="h-1 w-full bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500" />
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white flex items-center justify-center shadow-sm">
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-500 via-teal-600 to-cyan-600 text-white flex items-center justify-center shadow-md shadow-emerald-500/20">
               <Trophy className="w-6 h-6" />
             </div>
             <div>
@@ -720,7 +721,7 @@ export function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {syncStatus !== 'idle' && (
+            {isAdmin && syncStatus !== 'idle' && (
               <span
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border ${
                   syncStatus === 'saving'
@@ -850,36 +851,13 @@ export function App() {
                   <LogOut className="w-3.5 h-3.5" />
                 </button>
               </>
-            ) : (
-              <>
-                {screen === 'tournament' && (
-                  <button
-                    type="button"
-                    onClick={handleExportJsonBackup}
-                    title="Turnuva ilerlemesini JSON olarak indir"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Yedek Al</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setShowAuthModal(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shadow-xs"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  Yönetici Girişi
-                </button>
-              </>
-            )}
+            ) : null}
           </div>
         </div>
 
         {/* Grade Tabs */}
         {screen === 'tournament' && tournament && (
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-1.5 overflow-x-auto pb-0 border-t border-slate-100 pt-2">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-2 overflow-x-auto pb-2.5 border-t border-slate-100 pt-2.5">
             {tournament.gradeOrder.map((g) => {
               const b = tournament.gradeBrackets[g];
               const isActive = activeTab === g;
@@ -888,24 +866,24 @@ export function App() {
                   key={g}
                   type="button"
                   onClick={() => setActiveTab(g)}
-                  className={`shrink-0 px-4 py-2.5 rounded-t-xl text-xs font-extrabold border-b-2 transition-all cursor-pointer flex items-center gap-2 ${
+                  className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center gap-2 ${
                     isActive
-                      ? 'border-emerald-600 text-emerald-700 bg-emerald-50/60'
-                      : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                      ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-sm shadow-emerald-500/25'
+                      : 'bg-slate-100/80 text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
                   }`}
                 >
                   <span>{b.label}</span>
                   <span
                     className={`px-1.5 py-0.5 rounded-full text-[10px] ${
                       isActive
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-200/80 text-slate-600'
+                        ? 'bg-white/25 text-white'
+                        : 'bg-white text-slate-600 shadow-2xs'
                     }`}
                   >
                     {b.players.length}
                   </span>
                   {b.champion && (
-                    <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <Crown className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-amber-300' : 'text-amber-500'}`} />
                   )}
                 </button>
               );
@@ -914,13 +892,13 @@ export function App() {
             <button
               type="button"
               onClick={() => setActiveTab('finale')}
-              className={`shrink-0 px-4 py-2.5 rounded-t-xl text-xs font-extrabold border-b-2 transition-all cursor-pointer flex items-center gap-2 ${
+              className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center gap-2 ${
                 activeTab === 'finale'
-                  ? 'border-amber-500 text-amber-700 bg-amber-50/70'
-                  : 'border-transparent text-amber-700/80 hover:text-amber-800 hover:bg-amber-50/40'
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-sm shadow-amber-500/25'
+                  : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200/70'
               }`}
             >
-              <Crown className="w-4 h-4 text-amber-500" />
+              <Crown className={`w-4 h-4 ${activeTab === 'finale' ? 'text-white' : 'text-amber-500'}`} />
               <span>Büyük Final (Şampiyonlar)</span>
             </button>
           </div>
@@ -954,14 +932,6 @@ export function App() {
           />
         ) : (
           <>
-            {!isAdmin && tournament && (
-              <div className="no-print bg-slate-100 border border-slate-200 text-slate-700 px-4 py-2.5 rounded-xl text-xs font-medium flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  <strong>İzleyici Modu (Salt Okunur):</strong> Canlı fikstürü takip edebilirsiniz. Maç sonucu girmek için yönetici girişi yapın.
-                </span>
-              </div>
-            )}
-
             {tournament && activeTab === 'finale' && (
               <GrandFinaleView
                 gradeBrackets={tournament.gradeBrackets}
@@ -1086,13 +1056,26 @@ export function App() {
       </main>
 
       {/* Footer */}
-      <footer className="no-print border-t border-slate-200 bg-white py-4 px-4 sm:px-6 text-xs text-slate-500">
+      <footer className="no-print border-t border-slate-200/80 bg-white/90 py-4 px-4 sm:px-6 text-xs text-slate-500">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <span>
-            {isAdmin
-              ? 'Değişiklikler doğrudan online veritabanına kaydedilir. Kazananı seçmek için oyuncunun üzerine tıklayın.'
-              : 'Canlı online turnuva fikstürü — değişiklik yapmak için Yönetici Girişi yapın.'}
-          </span>
+          <div className="flex items-center gap-2">
+            <span>
+              {isAdmin
+                ? 'Değişiklikler doğrudan online veritabanına kaydedilir. Kazananı seçmek için oyuncunun üzerine tıklayın.'
+                : 'Canlı online turnuva fikstürü'}
+            </span>
+            {!isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowAuthModal(true)}
+                title="Yönetici Girişi"
+                aria-label="Yönetici Girişi"
+                className="inline-flex items-center justify-center w-6 h-6 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
           {isAdmin && screen === 'tournament' && (
             <button
               type="button"

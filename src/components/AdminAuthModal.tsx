@@ -8,7 +8,7 @@ interface AdminAuthModalProps {
 }
 
 export function AdminAuthModal({ onClose, onSuccess }: AdminAuthModalProps) {
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -23,14 +23,18 @@ export function AdminAuthModal({ onClose, onSuccess }: AdminAuthModalProps) {
     setSubmitting(true);
     setError(null);
     try {
+      const normalizedEmail = username.trim().includes('@')
+        ? username.trim()
+        : `${username.trim().toLowerCase()}@turnuva.local`;
+
       const { error: authError } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
+        email: normalizedEmail,
         password,
       });
       if (authError) {
         throw new Error(
           authError.message === 'Invalid login credentials'
-            ? 'E-posta veya şifre hatalı.'
+            ? 'Kullanıcı adı veya şifre hatalı.'
             : authError.message
         );
       }
@@ -78,20 +82,20 @@ export function AdminAuthModal({ onClose, onSuccess }: AdminAuthModalProps) {
 
           <div>
             <label
-              htmlFor="admin-email"
+              htmlFor="admin-username"
               className="block text-xs font-bold text-slate-700 mb-1"
             >
-              Yönetici E-posta
+              Kullanıcı Adı
             </label>
             <input
-              id="admin-email"
-              name="email"
-              type="email"
+              id="admin-username"
+              name="username"
+              type="text"
               required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="ornek@okul.k12.tr"
+              autoComplete="username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="smd"
               className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
           </div>

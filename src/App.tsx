@@ -22,12 +22,14 @@ import {
   Undo2,
   Upload,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AddPlayerModal } from './components/AddPlayerModal';
 import { AdminAuthModal } from './components/AdminAuthModal';
 import { BracketTreeView } from './components/BracketTreeView';
 import { GrandFinaleView } from './components/GrandFinaleView';
+import { ManagePlayersModal } from './components/ManagePlayersModal';
 import { NewTournamentModal } from './components/NewTournamentModal';
 import { RoundListView } from './components/RoundListView';
 import { SettingsModal } from './components/SettingsModal';
@@ -98,6 +100,7 @@ export function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showNewTournamentModal, setShowNewTournamentModal] = useState(false);
   const [showAddPlayerModal, setShowAddPlayerModal] = useState(false);
+  const [showManagePlayersModal, setShowManagePlayersModal] = useState(false);
   const [adminEmail, setAdminEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -512,6 +515,181 @@ export function App() {
     setActiveTab(newPlayer.grade);
   };
 
+  const handleEditPlayer = (updated: Player) => {
+    if (!tournament || !isAdmin) return;
+    const original = tournament.players.find((p) => p.id === updated.id);
+    if (!original) return;
+
+    const updatedPlayers = tournament.players.map((p) =>
+      p.id === updated.id ? updated : p
+    );
+
+    if (original.grade === updated.grade) {
+      const replaceIfMatch = (p: Player | null) =>
+        p && p.id === updated.id ? updated : p;
+
+      const currentBracket = tournament.gradeBrackets[updated.grade];
+      const nextBrackets = { ...tournament.gradeBrackets };
+
+      if (currentBracket) {
+        nextBrackets[updated.grade] = {
+          ...currentBracket,
+          players: currentBracket.players.map((p) =>
+            p.id === updated.id ? updated : p
+          ),
+          champion: replaceIfMatch(currentBracket.champion),
+          rounds: currentBracket.rounds.map((r) => ({
+            ...r,
+            matches: r.matches.map((m) => ({
+              ...m,
+              player1: replaceIfMatch(m.player1),
+              player2: replaceIfMatch(m.player2),
+            })),
+          })),
+        };
+      }
+
+      const nextFinale = {
+        ...tournament.grandFinale,
+        semifinals: tournament.grandFinale.semifinals.map((m) => ({
+          ...m,
+          player1: replaceIfMatch(m.player1),
+          player2: replaceIfMatch(m.player2),
+        })),
+        final: {
+          ...tournament.grandFinale.final,
+          player1: replaceIfMatch(tournament.grandFinale.final.player1),
+          player2: replaceIfMatch(tournament.grandFinale.final.player2),
+        },
+        thirdPlace: {
+          ...tournament.grandFinale.thirdPlace,
+          player1: replaceIfMatch(tournament.grandFinale.thirdPlace.player1),
+          player2: replaceIfMatch(tournament.grandFinale.thirdPlace.player2),
+        },
+        champion: replaceIfMatch(tournament.grandFinale.champion),
+        runnerUp: replaceIfMatch(tournament.grandFinale.runnerUp),
+        third: replaceIfMatch(tournament.grandFinale.third),
+      };
+
+      updateTournament({
+        ...tournament,
+        players: updatedPlayers,
+        gradeBrackets: nextBrackets,
+        grandFinale: nextFinale,
+      });
+      return;
+    }
+
+    // Grade changed: rebuild old and new grade brackets
+    const oldBracket = tournament.gradeBrackets[original.grade];
+    const newBracket = tournament.gradeBrackets[updated.grade];
+    const hasProgress = [oldBracket, newBracket].some((b) =>
+      b?.rounds.some((r) => r.matches.some((m) => !m.isBye && m.winnerId !== null))
+    );
+
+    if (
+      hasProgress &&
+      !window.confirm(
+        'Öğrencinin sınıf kademesi değiştiği için ilgili sınıfların kuraları yeniden oluşturulacak. Devam edilsin mi?'
+      )
+    ) {
+      return;
+    }
+
+    const nextBrackets = { ...tournament.gradeBrackets };
+    let nextOrder = [...tournament.gradeOrder];
+
+    const oldRemaining = (oldBracket?.players || []).filter((p) => p.id !== updated.id);
+    if (oldRemaining.length === 0) {
+      delete nextBrackets[original.grade];
+      nextOrder = nextOrder.filter((g) => g !== original.grade);
+    } else {
+      nextBrackets[original.grade] = generateGradeBracket(
+        original.grade,
+        oldRemaining,
+        tournament.settings.avoidSameClassRound1
+      );
+    }
+
+    const newGroup = [...(newBracket?.players || []), updated];
+    nextBrackets[updated.grade] = generateGradeBracket(
+      updated.grade,
+      newGroup,
+      tournament.settings.avoidSameClassRound1
+    );
+    if (!nextOrder.includes(updated.grade)) {
+      nextOrder = [...nextOrder, updated.grade].sort((a, b) => Number(a) - Number(b));
+    }
+
+    const nextFinale = buildGrandFinale(
+      nextBrackets,
+      nextOrder,
+      tournament.settings.finalePairing,
+      tournament.grandFinale
+    );
+
+    updateTournament({
+      ...tournament,
+      players: updatedPlayers,
+      gradeOrder: nextOrder,
+      gradeBrackets: nextBrackets,
+      grandFinale: nextFinale,
+    });
+  };
+
+  const handleDeletePlayer = (target: Player) => {
+    if (!tournament || !isAdmin) return;
+    const bracket = tournament.gradeBrackets[target.grade];
+    const hasProgress = bracket?.rounds.some((r) =>
+      r.matches.some((m) => !m.isBye && m.winnerId !== null)
+    );
+
+    if (
+      hasProgress &&
+      !window.confirm(
+        `${bracket?.label || target.grade} için girilmiş maç sonuçları var. Öğrenci çıkarıldığında bu sınıfın kurası yeniden oluşturulacak. Devam edilsin mi?`
+      )
+    ) {
+      return;
+    }
+
+    const updatedPlayers = tournament.players.filter((p) => p.id !== target.id);
+    const remainingInGrade = (bracket?.players || []).filter((p) => p.id !== target.id);
+
+    const nextBrackets = { ...tournament.gradeBrackets };
+    let nextOrder = [...tournament.gradeOrder];
+
+    if (remainingInGrade.length === 0) {
+      delete nextBrackets[target.grade];
+      nextOrder = nextOrder.filter((g) => g !== target.grade);
+    } else {
+      nextBrackets[target.grade] = generateGradeBracket(
+        target.grade,
+        remainingInGrade,
+        tournament.settings.avoidSameClassRound1
+      );
+    }
+
+    const nextFinale = buildGrandFinale(
+      nextBrackets,
+      nextOrder,
+      tournament.settings.finalePairing,
+      tournament.grandFinale
+    );
+
+    updateTournament({
+      ...tournament,
+      players: updatedPlayers,
+      gradeOrder: nextOrder,
+      gradeBrackets: nextBrackets,
+      grandFinale: nextFinale,
+    });
+
+    if (activeTab === target.grade && remainingInGrade.length === 0) {
+      setActiveTab(nextOrder[0] || 'finale');
+    }
+  };
+
   const handleRedrawGrade = (grade: string) => {
     if (!tournament || !isAdmin) return;
     const bracket = tournament.gradeBrackets[grade];
@@ -812,6 +990,15 @@ export function App() {
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       Öğrenci Ekle
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowManagePlayersModal(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      Öğrenci Düzenle / Sil
                     </button>
 
                     <button
@@ -1168,6 +1355,17 @@ export function App() {
           defaultGrade={activeTab}
           onAdd={handleAddSinglePlayer}
           onClose={() => setShowAddPlayerModal(false)}
+        />
+      )}
+
+      {showManagePlayersModal && isAdmin && tournament && (
+        <ManagePlayersModal
+          players={tournament.players}
+          gradeOrder={tournament.gradeOrder}
+          defaultGrade={activeTab}
+          onEditPlayer={handleEditPlayer}
+          onDeletePlayer={handleDeletePlayer}
+          onClose={() => setShowManagePlayersModal(false)}
         />
       )}
     </div>

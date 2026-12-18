@@ -1,4 +1,5 @@
 import {
+  ArrowLeft,
   Cloud,
   CloudOff,
   Crown,
@@ -29,6 +30,7 @@ import { GrandFinaleView } from './components/GrandFinaleView';
 import { NewTournamentModal } from './components/NewTournamentModal';
 import { RoundListView } from './components/RoundListView';
 import { SettingsModal } from './components/SettingsModal';
+import { TournamentsDashboard } from './components/TournamentsDashboard';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import type { TournamentSettings, TournamentState } from './types/tournament';
 import {
@@ -40,6 +42,7 @@ import {
 } from './utils/bracketEngine';
 import {
   DEFAULT_TOURNAMENT_ID,
+  deleteTournamentFromDb,
   listTournamentsFromDb,
   loadTournamentFromDb,
   restorePreviousTournamentFromDb,
@@ -66,6 +69,10 @@ function getInitialTournamentId(): string {
   return param || DEFAULT_TOURNAMENT_ID;
 }
 
+function hasExplicitTournamentParam(): boolean {
+  return Boolean(new URLSearchParams(window.location.search).get('turnuva')?.trim());
+}
+
 function updateUrlTournamentParam(tournamentId: string) {
   const url = new URL(window.location.href);
   if (tournamentId === DEFAULT_TOURNAMENT_ID) {
@@ -78,7 +85,9 @@ function updateUrlTournamentParam(tournamentId: string) {
 
 export function App() {
   const [tournamentId, setTournamentId] = useState<string>(getInitialTournamentId);
+  const [screen, setScreen] = useState<'dashboard' | 'tournament'>('tournament');
   const [tournamentsList, setTournamentsList] = useState<TournamentSummary[]>([]);
+  const [listLoading, setListLoading] = useState(false);
   const [tournament, setTournament] = useState<TournamentState | null>(null);
   const [hasPrevious, setHasPrevious] = useState(false);
   const [activeTab, setActiveTab] = useState<string>('5');
@@ -104,11 +113,14 @@ export function App() {
 
   const refreshTournamentList = useCallback(async () => {
     if (!isSupabaseConfigured) return;
+    setListLoading(true);
     try {
       const list = await listTournamentsFromDb();
       setTournamentsList(list);
     } catch {
       // Non-fatal: keep existing list
+    } finally {
+      setListLoading(false);
     }
   }, []);
 
@@ -117,13 +129,21 @@ export function App() {
     if (!isSupabaseConfigured || !supabase) return;
 
     void supabase.auth.getSession().then(({ data }) => {
-      setAdminEmail(data.session?.user?.email ?? null);
+      const email = data.session?.user?.email ?? null;
+      setAdminEmail(email);
+      if (email && !hasExplicitTournamentParam()) {
+        setScreen('dashboard');
+      }
     });
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setAdminEmail(session?.user?.email ?? null);
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      const email = session?.user?.email ?? null;
+      setAdminEmail(email);
+      if (event === 'SIGNED_IN' && email) {
+        setScreen('dashboard');
+      }
     });
 
     return () => {
@@ -403,8 +423,33 @@ export function App() {
     setTournament(nextState);
     setHasPrevious(false);
     setActiveTab(nextState.gradeOrder[0] || 'finale');
+    setScreen('tournament');
     setSyncStatus('saved');
     await refreshTournamentList();
+  };
+
+  const handleOpenTournament = (nextId: string) => {
+    updateUrlTournamentParam(nextId);
+    setTournamentId(nextId);
+    setScreen('tournament');
+  };
+
+  const handleDeleteTournament = async (item: TournamentSummary) => {
+    if (!isAdmin) return;
+    setErrorMsg(null);
+    try {
+      await deleteTournamentFromDb(item.id);
+      const updatedList = await listTournamentsFromDb();
+      setTournamentsList(updatedList);
+      if (item.id === tournamentId) {
+        const fallbackId = updatedList[0]?.id || DEFAULT_TOURNAMENT_ID;
+        setTournament(null);
+        updateUrlTournamentParam(fallbackId);
+        setTournamentId(fallbackId);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Turnuva silinemedi.');
+    }
   };
 
   const handleSwitchTournament = (nextId: string) => {
@@ -568,6 +613,9 @@ export function App() {
     if (!supabase) return;
     await supabase.auth.signOut();
     setAdminEmail(null);
+    if (screen === 'dashboard' && tournamentsList.length <= 1) {
+      setScreen('tournament');
+    }
   };
 
   if (loading && !tournament) {
@@ -626,10 +674,12 @@ export function App() {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
-                  {tournament?.settings.title || 'Okul Turnuva Sistemi'}
+                  {screen === 'dashboard'
+                    ? 'Okul Turnuva Sistemi'
+                    : tournament?.settings.title || 'Okul Turnuva Sistemi'}
                 </h1>
 
-                {tournamentsList.length > 1 && (
+                {screen === 'tournament' && tournamentsList.length > 1 && (
                   <select
                     id="tournament-switcher"
                     name="tournamentId"
@@ -647,15 +697,23 @@ export function App() {
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
-                {tournament?.settings.schoolName && (
+                {screen === 'dashboard' ? (
                   <span className="font-semibold text-slate-600">
-                    {tournament.settings.schoolName}
+                    Tüm Turnuvalar • Yönetim Paneli
                   </span>
-                )}
-                {tournament && (
-                  <span>
-                    • {tournament.players.length} Öğrenci ({tournament.sourceFileName})
-                  </span>
+                ) : (
+                  <>
+                    {tournament?.settings.schoolName && (
+                      <span className="font-semibold text-slate-600">
+                        {tournament.settings.schoolName}
+                      </span>
+                    )}
+                    {tournament && (
+                      <span>
+                        • {tournament.players.length} Öğrenci ({tournament.sourceFileName})
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -703,66 +761,84 @@ export function App() {
               </button>
             )}
 
+            {screen === 'tournament' && (isAdmin || tournamentsList.length > 1) && (
+              <button
+                type="button"
+                onClick={() => {
+                  void refreshTournamentList();
+                  setScreen('dashboard');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Turnuvalar
+              </button>
+            )}
+
             {isAdmin ? (
               <>
-                <button
-                  type="button"
-                  onClick={() => setShowNewTournamentModal(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Yeni Turnuva</span>
-                </button>
+                {screen === 'tournament' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewTournamentModal(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Yeni Turnuva</span>
+                    </button>
 
-                {hasPrevious && (
-                  <button
-                    type="button"
-                    onClick={() => void handleUndo()}
-                    title="Son yapılan değişikliği veritabanında geri al"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
-                  >
-                    <Undo2 className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Geri Al</span>
-                  </button>
+                    {hasPrevious && (
+                      <button
+                        type="button"
+                        onClick={() => void handleUndo()}
+                        title="Son yapılan değişikliği veritabanında geri al"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Undo2 className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Geri Al</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shadow-xs"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      Excel Yükle
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowSettings(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Settings className="w-3.5 h-3.5" />
+                      Ayarlar
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleExportJsonBackup}
+                      title="Turnuva ilerlemesini JSON olarak indir"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Yedek Al</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => jsonInputRef.current?.click()}
+                      title="Kayıtlı JSON yedeğini geri yükle"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Yedek Yükle</span>
+                    </button>
+                  </>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shadow-xs"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  Excel Yükle
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowSettings(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  <Settings className="w-3.5 h-3.5" />
-                  Ayarlar
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleExportJsonBackup}
-                  title="Turnuva ilerlemesini JSON olarak indir"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Yedek Al</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => jsonInputRef.current?.click()}
-                  title="Kayıtlı JSON yedeğini geri yükle"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Yedek Yükle</span>
-                </button>
 
                 <button
                   type="button"
@@ -776,15 +852,17 @@ export function App() {
               </>
             ) : (
               <>
-                <button
-                  type="button"
-                  onClick={handleExportJsonBackup}
-                  title="Turnuva ilerlemesini JSON olarak indir"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Yedek Al</span>
-                </button>
+                {screen === 'tournament' && (
+                  <button
+                    type="button"
+                    onClick={handleExportJsonBackup}
+                    title="Turnuva ilerlemesini JSON olarak indir"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Yedek Al</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -800,7 +878,7 @@ export function App() {
         </div>
 
         {/* Grade Tabs */}
-        {tournament && (
+        {screen === 'tournament' && tournament && (
           <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-1.5 overflow-x-auto pb-0 border-t border-slate-100 pt-2">
             {tournament.gradeOrder.map((g) => {
               const b = tournament.gradeBrackets[g];
@@ -864,24 +942,36 @@ export function App() {
           </div>
         )}
 
-        {!isAdmin && tournament && (
-          <div className="no-print bg-slate-100 border border-slate-200 text-slate-700 px-4 py-2.5 rounded-xl text-xs font-medium flex flex-wrap items-center justify-between gap-2">
-            <span>
-              <strong>İzleyici Modu (Salt Okunur):</strong> Canlı fikstürü takip edebilirsiniz. Maç sonucu girmek için yönetici girişi yapın.
-            </span>
-          </div>
-        )}
-
-        {tournament && activeTab === 'finale' && (
-          <GrandFinaleView
-            gradeBrackets={tournament.gradeBrackets}
-            gradeOrder={tournament.gradeOrder}
-            finale={tournament.grandFinale}
-            settings={tournament.settings}
-            onSelectWinner={handleSelectFinaleWinner}
-            readOnly={!isAdmin}
+        {screen === 'dashboard' ? (
+          <TournamentsDashboard
+            tournaments={tournamentsList}
+            activeTournamentId={tournamentId}
+            isAdmin={isAdmin}
+            loading={listLoading}
+            onOpenTournament={handleOpenTournament}
+            onDeleteTournament={handleDeleteTournament}
+            onCreateNew={() => setShowNewTournamentModal(true)}
           />
-        )}
+        ) : (
+          <>
+            {!isAdmin && tournament && (
+              <div className="no-print bg-slate-100 border border-slate-200 text-slate-700 px-4 py-2.5 rounded-xl text-xs font-medium flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong>İzleyici Modu (Salt Okunur):</strong> Canlı fikstürü takip edebilirsiniz. Maç sonucu girmek için yönetici girişi yapın.
+                </span>
+              </div>
+            )}
+
+            {tournament && activeTab === 'finale' && (
+              <GrandFinaleView
+                gradeBrackets={tournament.gradeBrackets}
+                gradeOrder={tournament.gradeOrder}
+                finale={tournament.grandFinale}
+                settings={tournament.settings}
+                onSelectWinner={handleSelectFinaleWinner}
+                readOnly={!isAdmin}
+              />
+            )}
 
         {tournament && activeBracket && (
           <>
@@ -954,7 +1044,7 @@ export function App() {
                   </>
                 )}
 
-                {isAdmin && (
+                {isAdmin && screen === 'tournament' && (
                   <button
                     type="button"
                     onClick={() => handleRedrawGrade(activeBracket.grade)}
@@ -991,6 +1081,8 @@ export function App() {
             )}
           </>
         )}
+          </>
+        )}
       </main>
 
       {/* Footer */}
@@ -1001,7 +1093,7 @@ export function App() {
               ? 'Değişiklikler doğrudan online veritabanına kaydedilir. Kazananı seçmek için oyuncunun üzerine tıklayın.'
               : 'Canlı online turnuva fikstürü — değişiklik yapmak için Yönetici Girişi yapın.'}
           </span>
-          {isAdmin && (
+          {isAdmin && screen === 'tournament' && (
             <button
               type="button"
               onClick={() => void handleResetDefault()}

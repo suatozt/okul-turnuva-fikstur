@@ -7,6 +7,13 @@ const TABLE_NAME = 'tournaments';
 export interface TournamentSummary {
   id: string;
   title: string;
+  schoolName: string;
+  dateText: string;
+  playerCount: number;
+  gradeCount: number;
+  completedMatches: number;
+  totalMatches: number;
+  championName: string | null;
   updatedAt: string;
 }
 
@@ -56,9 +63,31 @@ export async function listTournamentsFromDb(): Promise<TournamentSummary[]> {
 
   return (data || []).map((row) => {
     const state = row.data as Partial<TournamentState> | null;
+    const brackets = state?.gradeBrackets ? Object.values(state.gradeBrackets) : [];
+    let completedMatches = 0;
+    let totalMatches = 0;
+
+    for (const b of brackets) {
+      for (const r of b.rounds || []) {
+        for (const m of r.matches || []) {
+          if (!m.isBye) {
+            totalMatches += 1;
+            if (m.winnerId) completedMatches += 1;
+          }
+        }
+      }
+    }
+
     return {
       id: String(row.id),
       title: state?.settings?.title || String(row.id),
+      schoolName: state?.settings?.schoolName || '',
+      dateText: state?.settings?.dateText || '',
+      playerCount: Array.isArray(state?.players) ? state.players.length : 0,
+      gradeCount: Array.isArray(state?.gradeOrder) ? state.gradeOrder.length : 0,
+      completedMatches,
+      totalMatches,
+      championName: state?.grandFinale?.champion?.fullName || null,
       updatedAt: typeof row.updated_at === 'string' ? row.updated_at : '',
     };
   });
@@ -269,6 +298,21 @@ export function subscribeTournamentUpdates(
   return () => {
     void supabase?.removeChannel(channel);
   };
+}
+
+/**
+ * Deletes a tournament record from Supabase (admin only).
+ */
+export async function deleteTournamentFromDb(tournamentId: string): Promise<void> {
+  const client = assertSupabaseClient();
+  const { error } = await client
+    .from(TABLE_NAME)
+    .delete()
+    .eq('id', tournamentId);
+
+  if (error) {
+    throw new Error(`Turnuva silinemedi: ${error.message}`);
+  }
 }
 
 /**

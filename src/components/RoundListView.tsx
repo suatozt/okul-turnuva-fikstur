@@ -41,7 +41,7 @@ export function RoundListView({
     setExporting(true);
     try {
       const { exportGradeRoundPdf } = await import('../utils/exportUtils');
-      await exportGradeRoundPdf(settings, bracket, safeRoundIdx);
+      await exportGradeRoundPdf(settings, bracket, safeRoundIdx, !hideByes);
     } finally {
       setExporting(false);
     }
@@ -51,7 +51,7 @@ export function RoundListView({
     setExporting(true);
     try {
       const { exportGradeRoundPng } = await import('../utils/exportUtils');
-      await exportGradeRoundPng(settings, bracket, safeRoundIdx);
+      await exportGradeRoundPng(settings, bracket, safeRoundIdx, !hideByes);
     } finally {
       setExporting(false);
     }

@@ -631,7 +631,8 @@ export async function exportGrandFinalePng(
 export async function exportGradeRoundPdf(
   settings: TournamentSettings,
   bracket: GradeBracket,
-  roundIndex: number
+  roundIndex: number,
+  includeByes = true
 ): Promise<void> {
   const round = bracket.rounds[roundIndex];
   if (!round) return;
@@ -641,14 +642,15 @@ export async function exportGradeRoundPdf(
     round.name,
     round.matches,
     `${settings.title}-${bracket.label}-${round.name}`,
-    true
+    includeByes
   );
 }
 
 export async function exportGradeRoundPng(
   settings: TournamentSettings,
   bracket: GradeBracket,
-  roundIndex: number
+  roundIndex: number,
+  includeByes = true
 ): Promise<void> {
   const round = bracket.rounds[roundIndex];
   if (!round) return;
@@ -658,6 +660,6 @@ export async function exportGradeRoundPng(
     round.name,
     round.matches,
     `${settings.title}-${bracket.label}-${round.name}`,
-    true
+    includeByes
   );
 }
